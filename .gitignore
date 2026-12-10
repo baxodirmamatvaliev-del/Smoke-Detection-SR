@@ -1,0 +1,19 @@
+# Maxfiy client kodi, ma'lumotlar va yaratilgan natijalar Gitga kiritilmaydi.
+/client/
+/dataset/
+/models/
+/output/
+/samples/
+
+# Arxivlar va model vaznlari.
+*.zip
+*.pt
+
+# Mahalliy muhit va bog'liqliklar.
+.venv/
+__pycache__/
+node_modules/
+.env
+
+# macOS xizmat fayllari.
+.DS_Store
