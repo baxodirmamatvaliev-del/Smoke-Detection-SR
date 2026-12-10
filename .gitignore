@@ -4,6 +4,8 @@
 /models/
 /output/
 /samples/
+# Kompaniya rasmlari uchun berilgan mahalliy batch skripti ham maxfiy saqlanadi.
+/tests/run_company_batch.py
 
 # Arxivlar va model vaznlari.
 *.zip
