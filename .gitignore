@@ -19,3 +19,6 @@ node_modules/
 
 # macOS xizmat fayllari.
 .DS_Store
+
+# Lokal brauzer tekshiruvi artefaktlari.
+/.playwright-cli/

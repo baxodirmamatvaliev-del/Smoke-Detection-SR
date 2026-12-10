@@ -1,0 +1,159 @@
+# Model C ulanishi, chizish qoidalari va CPU fallbackni tekshiradi; sun'iy testlar ground truth emas.
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from servers.smoke_detector import DetectionSettings, ROOT, SMOKE_BLUE_BGR, LABEL_MARGIN, SmokeDetector
+from servers.smoke_server import SmokeServer, process_request
+from tests.test_smoke_server import PNG, request
+
+
+class SettingsTests(unittest.TestCase):
+    def test_invalid_settings(self):
+        for changes in (dict(imgsz=800), dict(confidence=float('nan')), dict(iou=1),
+                        dict(device='cuda'), dict(annotation_directory='samples'), dict(save_annotations='yes')):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                DetectionSettings(**changes)
+
+    def test_real_response_keeps_protocol(self):
+        detector = Mock(model_name='industrial_fire_smoke.pt')
+        detector.detect.return_value = dict(width=1, height=1, detections=[dict(class_name='smoke')])
+        value = request()
+        result = process_request(value, detector)
+        self.assertTrue(result['ok'] and result['smoke'])
+        self.assertFalse(result['fire'])
+        self.assertEqual(result['result'], 'smoke_detected')
+        for key in ('uid', 'fname', 'camera_index', 'lane_index'):
+            self.assertEqual(result[key], value[key])
+        detector.detect.assert_called_once_with(PNG)
+
+    def test_inference_failure_is_not_a_mock_success(self):
+        detector = Mock(model_name='industrial_fire_smoke.pt')
+        detector.detect.side_effect = RuntimeError('failed')
+        with self.assertLogs(level='ERROR'):
+            result = process_request(request(), detector)
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['result'], 'inference_error')
+        self.assertEqual(result['model'], 'industrial_fire_smoke.pt')
+
+    def test_untrusted_checkpoint_is_rejected_before_import(self):
+        detector = object.__new__(SmokeDetector)
+        detector.weights = ROOT / 'config/smoke_detection.json'
+        with self.assertRaisesRegex(ValueError, 'trusted Model C'):
+            detector._verify_checkpoint()
+
+    def test_mps_runtime_failure_retries_on_cpu(self):
+        detector = object.__new__(SmokeDetector)
+        detector.lock = threading.Lock()
+        detector.device = 'mps'
+        detector.settings = DetectionSettings()
+        detector.synchronize = Mock()
+        detector._load_model = Mock(return_value='cpu-model')
+        result = Mock()
+        result.boxes.data.detach.return_value.cpu.return_value.tolist.return_value = []
+        detector._predict = Mock(side_effect=[RuntimeError('MPS failure'), result])
+        image = Mock(shape=(10, 20, 3))
+        with self.assertLogs(level='WARNING'):
+            response = detector.predict(image)
+        self.assertEqual(response['device'], 'cpu')
+        self.assertTrue(response['cpu_fallback'])
+        self.assertEqual(detector._predict.call_count, 2)
+
+
+@unittest.skipUnless(os.environ.get('RUN_MODEL_TESTS') == '1', 'Set RUN_MODEL_TESTS=1 with inference dependencies')
+class RealModelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.detector = SmokeDetector(DetectionSettings(annotation_directory='output/integration_test_annotations'))
+
+    def test_annotations_use_blue_and_preserve_pixels_without_detections(self):
+        detector = self.detector
+        image = detector.np.full((100, 150, 3), 255, dtype=detector.np.uint8)
+        original = image.copy()
+        path, padding = detector.save_annotation(image, [])
+        saved = detector.cv2.imread(str(ROOT / path))
+        self.assertEqual(padding, 0)
+        self.assertTrue(detector.np.array_equal(saved, original))
+        path, padding = detector.save_annotation(image, [dict(class_name='smoke', confidence=.75, xyxy=[20, 40, 100, 80])])
+        saved = detector.cv2.imread(str(ROOT / path))
+        self.assertEqual(tuple(saved[40 + padding, 20]), SMOKE_BLUE_BGR)
+        self.assertEqual(tuple(saved[40 + padding, 18]), SMOKE_BLUE_BGR)
+        self.assertTrue(detector.np.array_equal(image, original))
+
+    def test_subthreshold_boxes_are_not_drawn(self):
+        detector = self.detector
+        image = detector.np.zeros((100, 150, 3), dtype=detector.np.uint8)
+        path, padding = detector.save_annotation(image, [dict(class_name='smoke', confidence=.19, xyxy=[20, 40, 100, 80])])
+        self.assertEqual(padding, 0)
+        self.assertTrue(detector.np.array_equal(detector.cv2.imread(str(ROOT / path)), image))
+
+    def test_top_label_has_space_and_fire_is_not_drawn(self):
+        detector = self.detector
+        image = detector.np.zeros((100, 150, 3), dtype=detector.np.uint8)
+        smoke = dict(class_name='smoke', confidence=.9, xyxy=[20, 0, 100, 80])
+        path, padding = detector.save_annotation(image, [smoke])
+        self.assertEqual(padding, LABEL_MARGIN)
+        saved = detector.cv2.imread(str(ROOT / path))
+        self.assertEqual(tuple(saved[LABEL_MARGIN, 20]), SMOKE_BLUE_BGR)
+        path, padding = detector.save_annotation(image, [dict(class_name='fire', confidence=.8, xyxy=[20, 40, 100, 80])])
+        self.assertTrue(detector.np.array_equal(detector.cv2.imread(str(ROOT / path)), image))
+
+    def test_decoding_failure_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.detector.detect(b'not an image')
+
+    def test_unavailable_mps_runs_real_cpu_inference(self):
+        with patch.object(self.detector.torch.backends.mps, 'is_available', return_value=False):
+            detector = SmokeDetector(DetectionSettings(save_annotations=False))
+        response = detector.detect(PNG)
+        self.assertEqual(response['device'], 'cpu')
+        self.assertTrue(response['cpu_fallback'])
+        self.assertEqual((response['width'], response['height']), (1, 1))
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js unavailable')
+    def test_node_client_against_real_model(self):
+        candidates = sorted((ROOT / 'output/model_comparison/images').glob('013_*.jpg'))
+        negative = ROOT / 'samples/101.jpg'
+        if not candidates or not negative.exists():
+            self.skipTest('Local integration images unavailable')
+        server = SmokeServer(('127.0.0.1', 0), detector=self.detector)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            started = time.perf_counter()
+            result = subprocess.run(['node', str(ROOT / 'client/odette_fire_server.js'),
+                                     str(server.server_address[1]), '127.0.0.1', str(candidates[0]), str(negative)],
+                                    capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            decoder = json.JSONDecoder()
+            output = result.stdout.lstrip()
+            responses = []
+            while output:
+                value, end = decoder.raw_decode(output)
+                responses.append(value)
+                output = output[end:].lstrip()
+            self.assertEqual(len(responses), 2)
+            self.assertNotEqual(responses[0]['uid'], responses[1]['uid'])
+            for response in responses:
+                self.assertTrue(response['ok'])
+                self.assertFalse(response['fire'])
+                self.assertEqual(response['model'], 'industrial_fire_smoke.pt')
+                self.assertTrue(all(box['class_name'] == 'smoke' for box in response['detections']))
+                self.assertTrue((ROOT / response['annotated_image']).exists())
+            (ROOT / 'output/tcp_model_c_validation.json').write_text(json.dumps(
+                dict(client_exit_code=result.returncode, local_only=True,
+                     two_request_wall_ms=(time.perf_counter() - started) * 1000,
+                     responses=responses), indent=2) + '\n', encoding='utf-8')
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join()
+
+
+if __name__ == '__main__':
+    unittest.main()

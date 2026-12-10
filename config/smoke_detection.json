@@ -1,0 +1,9 @@
+{
+  "weights": "../Smoke/industrial_fire_smoke.pt",
+  "imgsz": 640,
+  "confidence": 0.20,
+  "iou": 0.45,
+  "device": "auto",
+  "save_annotations": true,
+  "annotation_directory": "output/server_annotations"
+}

@@ -1,6 +1,8 @@
-# Rasmlarni TCP orqali qabul qilib, AI ishlatmasdan aniq belgilangan mock javob qaytaradi.
+# Rasmlarni TCP orqali qabul qiladi; haqiqiy smoke inference va aniq belgilangan mock rejimini qo'llaydi.
 import argparse
 import json
+import logging
+from pathlib import Path
 import socket
 import socketserver
 import struct
@@ -115,9 +117,11 @@ def response_base(request):
     }
 
 
-# Faqat protokolni tekshiradi; false qiymatlar haqiqiy aniqlash natijasi emas.
-def process_request(request):
+# So'rovni tekshiradi va mavjud bo'lsa haqiqiy detector natijasini protokolga mos qaytaradi.
+def process_request(request, detector=None):
     response = response_base(request)
+    if detector is not None:
+        response.update(model=detector.model_name, result='request_error')
     try:
         if not isinstance(request, dict):
             raise ValueError('Expected a JSON object')
@@ -136,10 +140,19 @@ def process_request(request):
             raise ValueError('Expected an image byte array of 1 byte to 2 MiB')
         if any(type(value) is not int or not 0 <= value <= 255 for value in content):
             raise ValueError('Image bytes must be integers from 0 to 255')
-        width, height = image_dimensions(bytes(content))
+        image = bytes(content)
+        width, height = image_dimensions(image)
         response.update(ok=True, width=width, height=height)
+        if detector is not None:
+            inference = detector.detect(image)
+            response.update(inference)
+            response.update(smoke=bool(inference['detections']), fire=False,
+                            result='smoke_detected' if inference['detections'] else 'no_smoke_detected')
     except ValueError as error:
-        response.update(result='mock_request_error', error=str(error))
+        response.update(ok=False, result='request_error' if detector else 'mock_request_error', error=str(error))
+    except (RuntimeError, OSError):
+        logging.exception('Smoke inference or annotation failed')
+        response.update(ok=False, result='inference_error', error='Inference or annotation failed')
     return response
 
 
@@ -180,7 +193,7 @@ class SmokeRequestHandler(socketserver.BaseRequestHandler):
                     except (ValueError, RecursionError):
                         self.send_error('Invalid UTF-8 JSON')
                         return
-                    response = process_request(request)
+                    response = process_request(request, self.server.detector)
                     self.send_response(response)
                     if not response['ok'] or not request.get('keep_alive', False):
                         return
@@ -191,7 +204,10 @@ class SmokeRequestHandler(socketserver.BaseRequestHandler):
 
     def send_error(self, message):
         response = response_base(None)
-        response.update(result='mock_request_error', error=message)
+        detector = self.server.detector
+        response.update(result='request_error' if detector else 'mock_request_error', error=message)
+        if detector:
+            response['model'] = detector.model_name
         try:
             self.send_response(response)
         except OSError:
@@ -206,21 +222,32 @@ class SmokeServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address, request_timeout=45):
+    def __init__(self, address, request_timeout=45, detector=None):
         if request_timeout <= 0:
             raise ValueError('Timeout must be positive')
         self.request_timeout = request_timeout
+        self.detector = detector
         super().__init__(address, SmokeRequestHandler)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Mock TCP smoke server: no AI inference')
+    parser = argparse.ArgumentParser(description='Model C TCP smoke detection server')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=51002)
     parser.add_argument('--timeout', type=float, default=45)
+    parser.add_argument('--config', default=str(Path(__file__).resolve().parents[1] / 'config/smoke_detection.json'))
+    parser.add_argument('--mock', action='store_true', help='Protocol testing only; no AI inference')
     args = parser.parse_args()
-    with SmokeServer((args.host, args.port), args.timeout) as server:
-        print(f'MOCK ONLY (no AI): {server.server_address}', flush=True)
+    detector = None
+    if not args.mock:
+        if __package__:
+            from .smoke_detector import DetectionSettings, SmokeDetector
+        else:
+            from smoke_detector import DetectionSettings, SmokeDetector
+        detector = SmokeDetector(DetectionSettings.from_file(args.config))
+    with SmokeServer((args.host, args.port), args.timeout, detector) as server:
+        mode = f'Model C / {detector.device}' if detector else 'MOCK ONLY (no AI)'
+        print(f'{mode}: {server.server_address}', flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
