@@ -34,3 +34,5 @@ python3 -m tools.prepare_smoke_review
 This replays stored post-NMS detections, without running or changing the model. Original images and annotations are preserved.
 Blue boxes retain native model extents; this detection checkpoint supplies no segmentation mask for automatic tightening.
 Production remains 640/confidence=0.20/IoU=0.45. TCP and annotations share the same confidence filter.
+
+Historical threshold panels and unused overlays were archived during safe cleanup. Original review images, 960 previews, raw predictions and human-label records remain in place. See `PROJECT_CLEANUP.md` to restore archived panels without changing annotations.
