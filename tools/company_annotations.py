@@ -99,6 +99,7 @@ def validate_boxes(boxes, image):
 class AnnotationStore:
     def __init__(self, dataset=DEFAULT_DATASET):
         self.dataset = Path(dataset).resolve()
+        self.training_candidates = (self.dataset / 'selection.json').exists() and 'company_smoke_v2' in self.dataset.name
         self.images = json.loads((self.dataset / 'manifest.json').read_text())
         self.by_name = {row['file']: row for row in self.images}
         self.path = self.dataset / 'annotations/progress.json'
@@ -123,6 +124,7 @@ class AnnotationStore:
     def payload(self):
         with self.lock:
             return dict(images=self.images, labels=self.labels, groups=self.groups, group_reviews=self.group_reviews,
+                        training_candidates=self.training_candidates,
                         **self.summary())
 
     def summary(self):
@@ -190,6 +192,8 @@ class AnnotationStore:
 
     # Faqat approved rasmlar eksport qilinadi; negativ label bo'sh, uncertain rasmlar tashlab ketiladi.
     def export(self, provisional=False):
+        if self.training_candidates:
+            raise ValueError('V2 candidates require a separate reviewed training merge; export is disabled here')
         with self.lock:
             approved = [row for row in self.labels.values() if row['status'] == 'approved']
             if not approved:

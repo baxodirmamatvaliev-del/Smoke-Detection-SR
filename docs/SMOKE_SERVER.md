@@ -3,7 +3,7 @@
 Run in a Python environment with the inference dependencies in `requirements-inference.txt`:
 
 ```bash
-python3 -m servers.smoke_server
+./run_smoke_server.sh
 ```
 
 Default address: `127.0.0.1:51002`. `--host`, `--port`, `--timeout` and `--config` are configurable.
@@ -12,14 +12,13 @@ No dependencies or model weights are installed/downloaded by the server.
 
 `config/smoke_detection.json` controls weights, image size (640/960/1280), confidence, IoU,
 device (`auto`/`mps`/`cpu`), annotation saving and output directory. Relative paths resolve
-from the project root. Only the existing hash-verified Model C is accepted; pointing at an
-untrusted checkpoint fails before deserialization. The default original weight remains in
-`../Smoke/industrial_fire_smoke.pt`; a byte-identical local copy can be configured.
-
-The baseline stays **640 / confidence 0.20 / IoU 0.45**, full-frame FP32, smoke class only.
-Larger sizes are experimental; thresholds and tiled inference have not been optimized
-without confirmed human labels. Native model boxes are clamped to the image bounds,
-not padded or artificially shrunk. Their localization accuracy remains unverified.
+from the project root. Only the two hash-verified local checkpoints are accepted before deserialization.
+The selected demo uses `output/model_c_finetune/full/weights/best.pt` at
+**960 / confidence 0.15 / IoU 0.45**. This threshold is provisional until
+independent accuracy testing is completed. To roll back, set `weights` to
+`../Smoke/industrial_fire_smoke.pt` in the config. The original checkpoint
+remains untouched. Native model boxes are clamped to image bounds, without
+artificial padding or shrinking. Their localization accuracy remains unverified.
 
 MPS is preferred when available. Unavailable MPS uses CPU. A runtime MPS failure reloads
 the same trusted model on CPU and retries; subsequent requests remain on CPU. The shared

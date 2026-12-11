@@ -11,7 +11,11 @@ import time
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_SHA256 = 'e9bbc813759db4f55543aa218c4b4e1dfd12ca64aaf2b7818802ad5e279eab05'
+TRUSTED_MODELS = {
+    'industrial_fire_smoke.pt': ('e9bbc813759db4f55543aa218c4b4e1dfd12ca64aaf2b7818802ad5e279eab05', {0: 'smoke', 1: 'fire'}),
+    'best.pt': ('53c3b96cb08f6bedd097c0ac7536cbf9cf0b42571e60a6e1d9ae126cf7a0995c', {0: 'smoke'}),
+}
+MODEL_SHA256 = TRUSTED_MODELS['industrial_fire_smoke.pt'][0]
 SMOKE_BLUE_BGR = (255, 191, 0)  # OpenCV BGR tartibida #00BFFF.
 LABEL_MARGIN = 48
 
@@ -51,7 +55,9 @@ class DetectionSettings:
 
 
 class SmokeDetector:
-    model_name = 'industrial_fire_smoke.pt'
+    @property
+    def model_name(self):
+        return self.weights.name
 
     def __init__(self, settings):
         self.settings = settings
@@ -77,14 +83,14 @@ class SmokeDetector:
 
     def _verify_checkpoint(self):
         with self.weights.open('rb') as stream:
-            if hashlib.file_digest(stream, 'sha256').hexdigest() != MODEL_SHA256:
+            if self.weights.name not in TRUSTED_MODELS or hashlib.file_digest(stream, 'sha256').hexdigest() != TRUSTED_MODELS[self.weights.name][0]:
                 raise ValueError('Checkpoint does not match trusted Model C SHA-256')
 
     # SHA-256 tekshiruvi deserializatsiyadan oldin bajarilishi shart.
     def _load_model(self):
         self._verify_checkpoint()
         model = self.yolo(str(self.weights), task='detect')
-        if model.names != {0: 'smoke', 1: 'fire'}:
+        if model.names != TRUSTED_MODELS[self.weights.name][1]:
             raise ValueError('Unexpected Model C class mapping')
         return model
 

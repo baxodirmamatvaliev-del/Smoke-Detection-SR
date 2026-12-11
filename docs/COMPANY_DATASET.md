@@ -65,3 +65,12 @@ The preparation command refuses to overwrite an existing dataset. Stages `invent
 ## Owner-confirmed subset export
 
 Only 933 manually reviewed records were confirmed: 138 smoke images, 795 negatives, 215 boxes. The 67 images without saved records are excluded. For an approved subset and provisional train/validation only, use the explicit `--confirmed-only --provisional-train-val` packaging mode documented in `ANNOTATION_RECOVERY.md`. It keeps whole groups intact and leaves test empty; it does not bypass verification to claim an independent test set.
+## V2 candidate review
+
+The separate `dataset/company_smoke_v2_candidates/` set contains up to 500 unused frames from training-related capture groups. Automatic boxes from original and fine-tuned Model C are proposals only. The validation group is excluded. Review one large image at a time in the existing editor:
+
+```bash
+python3 -m tools.company_annotations --dataset dataset/company_smoke_v2_candidates --port 51410
+```
+
+Open `http://127.0.0.1:51410/`. Draw, edit, delete and approve boxes, choose the image state, and save a named human review. Drafts autosave to the V2 directory. V2 export is disabled until approved annotations are deliberately merged with a leakage-safe training plan. The 933 V1 confirmed annotations remain separate.

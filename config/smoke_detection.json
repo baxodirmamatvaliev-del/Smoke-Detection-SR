@@ -1,7 +1,7 @@
 {
-  "weights": "../Smoke/industrial_fire_smoke.pt",
-  "imgsz": 640,
-  "confidence": 0.20,
+  "weights": "output/model_c_finetune/full/weights/best.pt",
+  "imgsz": 960,
+  "confidence": 0.15,
   "iou": 0.45,
   "device": "auto",
   "save_annotations": true,

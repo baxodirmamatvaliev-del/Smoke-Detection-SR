@@ -1,0 +1,165 @@
+<!-- Kadrlar va ikki model natijasi yonma-yon ko'rib chiqiladi. -->
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Model C comparison</title>
+<style>
+body { font: 16px system-ui; max-width: 1400px; margin: 24px auto; padding: 0 16px; background: #f5f7fa; color: #172535; }
+nav, form { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin:16px 0; }
+button, select, input { font:inherit; padding:6px; }
+main { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+main.thresholds { grid-template-columns:repeat(3,minmax(0,1fr)); }
+main svg { display:block; width:100%; height:auto; }
+section, details { background:white; padding:14px; border-radius:8px; }
+h2 { margin-top:0; } img { display:block; width:100%; height:auto; }
+details { margin-top:16px; } details img { max-width:900px; margin:auto; }
+@media(max-width:640px) { main, main.thresholds { grid-template-columns:1fr; } }
+</style>
+<h1>Model C visual comparison</h1>
+<p id="info"></p>
+<nav><label>View <select id="mode"><option value="thresholds">Confidence thresholds</option><option value="models">Original vs fine-tuned</option></select></label><button id="prev">Previous</button><label>Image <input id="position" type="number" min="1" value="1"></label><button id="next">Next</button><span id="progress"></span></nav>
+<main></main>
+<details><summary>Original image without overlays</summary><img id="clean" alt="Original image"></details>
+<form>
+<label>Human label <select id="truth"><option value="">Unreviewed</option><option>smoke</option><option>no smoke</option><option>uncertain</option></select></label>
+<span id="assessments"></span>
+<label>Scene category <select id="category"><option value="">Unspecified</option><option>clear smoke</option><option>faint smoke</option><option>distant smoke</option><option>person</option><option>floor</option><option>reflection</option><option>equipment</option><option>other negative</option><option>other</option></select></label>
+<label>Notes <input id="notes" maxlength="1000" placeholder="Floor, person, reflection…"></label>
+<button>Save review</button><span id="status" role="status"></span>
+</form>
+<script type="module">
+// Natijalar matn sifatida qo'yiladi; inson bahosi alohida saqlanadi.
+const get = id => document.getElementById(id);
+const common = ['truth', 'category', 'notes'];
+const info = await fetch('/data').then(response => response.json());
+const rows = info.results.images;
+const modelNames = ['original', 'finetuned'];
+const thresholds = Object.keys(info.thresholds?.summary || {});
+const main = document.querySelector('main');
+const mode = get('mode');
+if (!thresholds.length) {
+  mode.value = 'models';
+  mode.options[0].disabled = true;
+}
+let activeMode = mode.value;
+let index = 0;
+let dirty = false;
+const names = () => activeMode === 'thresholds' ? thresholds : modelNames;
+const reviews = () => activeMode === 'thresholds' ? info.threshold_reviews : info.reviews;
+
+// Asl kadr ustiga ko'k qutilar chiziladi, alohida rasm nusxasi kerak emas.
+function overlay(row, frame, boxes) {
+  const element = (tag, attrs) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
+  };
+  const {width, height} = frame;
+  const font = Math.max(20, Math.round(width / 24));
+  const svg = element('svg', {viewBox: `0 ${-font} ${width} ${height + font}`,
+    role: 'img', 'aria-label': 'Image with smoke detections'});
+  svg.append(element('image', {href: '/images/' + row.original_image, width, height}));
+  for (const box of boxes) {
+    const [x, y, right, bottom] = box.xyxy;
+    svg.append(element('rect', {x, y, width: right - x, height: bottom - y,
+      fill: 'none', stroke: '#00BFFF', 'stroke-width': 4, 'vector-effect': 'non-scaling-stroke'}));
+    const label = element('text', {x: Math.max(0, Math.min(x, width - font * 7)),
+      y: y - 5, fill: '#00BFFF', stroke: '#172535', 'stroke-width': font / 8,
+      'paint-order': 'stroke', 'font-size': font, 'font-weight': 700});
+    label.textContent = `SMOKE ${Math.round(box.confidence * 100)}%`;
+    svg.append(label);
+  }
+  return svg;
+}
+
+function show() {
+  const row = rows[index];
+  get('position').value = index + 1;
+  get('position').max = rows.length;
+  get('prev').disabled = index === 0;
+  get('next').disabled = index === rows.length - 1;
+  get('progress').textContent = `/ ${rows.length} · ${Object.values(reviews()).filter(review => review.truth && review.truth !== 'uncertain').length} confirmed`;
+  get('info').textContent = `${row.archive} / ${row.filename} · ${row.tags.join(', ')} · ${row.near_export} near neighbor(s) in the export`;
+  get('clean').src = '/images/' + row.original_image;
+  const thresholdMode = activeMode === 'thresholds';
+  main.classList.toggle('thresholds', thresholdMode);
+  const frame = info.thresholds?.images[row.id];
+  const assessments = [];
+  const panels = names().map(name => {
+    const run = thresholdMode ? frame.results[name] : row[name];
+    const panel = document.createElement('section');
+    const title = document.createElement('h2');
+    title.textContent = thresholdMode ? `Confidence ${name}` :
+      name === 'original' ? 'Original Model C' : 'Fine-tuned Model C';
+    const image = thresholdMode ? overlay(row, frame, run.detections) : document.createElement('img');
+    if (!thresholdMode) {
+      image.alt = title.textContent;
+      image.src = '/images/' + run.image;
+    }
+    const meta = document.createElement('p');
+    const scores = run.detections.map(box => (box.confidence * 100).toFixed(1) + '%');
+    meta.textContent = `${run.latency_ms.toFixed(1)} ms · ${scores.join(', ') || 'No smoke boxes'}`;
+    panel.append(title, meta, image);
+    const label = document.createElement('label');
+    label.textContent = title.textContent + ' assessment ';
+    const select = document.createElement('select');
+    select.id = name;
+    for (const value of ['', 'correct', 'false positive', 'missed smoke', 'both', 'uncertain']) {
+      select.add(new Option(value || 'Unreviewed', value));
+    }
+    label.append(select);
+    assessments.push(label);
+    return panel;
+  });
+  main.replaceChildren(...panels);
+  get('assessments').replaceChildren(...assessments);
+  for (const key of [...common, ...names()]) {
+    get(key).value = reviews()[row.id]?.[key] ?? (common.includes(key) ? info.reviews[row.id]?.[key] : '') ?? '';
+  }
+  get('status').textContent = '';
+  dirty = false;
+}
+function move(target) {
+  if (dirty && !confirm('Discard unsaved review?')) {
+    get('position').value = index + 1;
+    return;
+  }
+  index = Math.max(0, Math.min(rows.length - 1, target));
+  show();
+}
+mode.onchange = () => {
+  if (dirty && !confirm('Discard unsaved review?')) {
+    mode.value = activeMode;
+    return;
+  }
+  activeMode = mode.value;
+  show();
+};
+get('prev').onclick = () => move(index - 1);
+get('next').onclick = () => move(index + 1);
+get('position').onchange = () => move(Number(get('position').value) - 1);
+const form = document.querySelector('form');
+form.oninput = () => { dirty = true; };
+form.onsubmit = async event => {
+  event.preventDefault();
+  const id = rows[index].id;
+  const store = reviews();
+  const savedMode = activeMode;
+  const review = Object.fromEntries([...common, ...names()].map(key => [key, get(key).value]));
+  try {
+    const response = await fetch(savedMode === 'thresholds' ? '/threshold-review' : '/review', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id, ...review})});
+    if (!response.ok) throw Error();
+    store[id] = review;
+    if (rows[index].id === id && activeMode === savedMode) {
+      show();
+      get('status').textContent = 'Saved locally';
+    }
+  } catch {
+    get('status').textContent = 'Save failed. Your edits are still here.';
+  }
+};
+show();
+</script>
+</html>

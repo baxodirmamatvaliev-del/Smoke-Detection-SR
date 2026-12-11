@@ -7,7 +7,7 @@ A local TCP smoke server and company-dataset annotation workflow. Model C is loa
 Run commands from this project root in the existing environment matching `requirements-inference.txt`:
 
 ```bash
-python3 -m servers.smoke_server
+./run_smoke_server.sh
 python3 -m tools.company_annotations
 ```
 
@@ -33,7 +33,7 @@ tests/                     Protocol, inference, annotation, export and recovery 
 docs/                      Operating instructions and workflow references
 ```
 
-Model C stays at the configured original path (`../Smoke/industrial_fire_smoke.pt` by default). The alternative checkpoint is retained for provenance; the server does not load it. No packages or checkpoints are installed, downloaded or removed automatically.
+The demo configuration selects the fine-tuned Model C checkpoint at `output/model_c_finetune/full/weights/best.pt` with confidence 0.15, image size 960 and IoU 0.45. The original `../Smoke/industrial_fire_smoke.pt` remains a rollback option. This threshold is provisional until independent testing. No packages or checkpoints are installed, downloaded or removed automatically.
 
 ## Regression checks
 

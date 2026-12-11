@@ -151,6 +151,11 @@ el('state').onchange=changed;el('checked').onchange=changed;el('reviewer').oninp
 window.addEventListener('resize',()=>draw());window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
 fetch('/api/data').then(async response=>{
   if(!response.ok)throw Error('Could not load dataset');data=await response.json();
+  if (data.training_candidates) {
+    document.body.classList.add('training-candidates');
+    el('export').hidden = true;
+    el('groupInfo').parentElement.hidden = true;
+  }
   data.images.forEach((image,id)=>el('imageSelect').add(new Option(image.file,id)));
   for(const name of ['clear','faint','distant','small','floor','person','equipment','reflection','lights','fire_without_smoke','other']){
     const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.value=name;check.onchange=changed;label.append(check,document.createTextNode(name));el('attributes').append(label);
