@@ -3,6 +3,7 @@ import json
 import os
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 import shutil
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ from tests.test_smoke_server import PNG, request
 class SettingsTests(unittest.TestCase):
     def test_invalid_settings(self):
         for changes in (dict(imgsz=800), dict(confidence=float('nan')), dict(iou=1),
-                        dict(device='cuda'), dict(annotation_directory='samples'), dict(save_annotations='yes')):
+                        dict(device='tpu'), dict(annotation_directory='samples'), dict(save_annotations='yes')):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 DetectionSettings(**changes)
 
@@ -79,10 +80,44 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(response['detections'], [dict(
             class_id=0, class_name='smoke', confidence=.7, xyxy=[0., 0., 150., 100.])])
 
-    def test_mps_runtime_failure_retries_on_cpu(self):
+    def test_device_selection(self):
+        cases = [
+            ('auto', True, True, 'cuda:0'), ('auto', False, True, 'mps'),
+            ('auto', False, False, 'cpu'), ('auto', False, None, 'cpu'),
+            ('cpu', True, True, 'cpu'), ('cuda', True, False, 'cuda:0'),
+            ('cuda', False, True, 'cpu'), ('mps', True, True, 'mps'),
+            ('mps', True, False, 'cpu'),
+        ]
+        for requested, cuda, mps, expected in cases:
+            with self.subTest(requested=requested, cuda=cuda, mps=mps):
+                detector = object.__new__(SmokeDetector)
+                detector.settings = DetectionSettings(device=requested)
+                backends = SimpleNamespace()
+                if mps is not None:
+                    backends.mps = SimpleNamespace(is_available=lambda: mps)
+                detector.torch = SimpleNamespace(
+                    cuda=SimpleNamespace(is_available=lambda: cuda), backends=backends)
+                device, reason = detector._select_device()
+                self.assertEqual(device, expected)
+                self.assertEqual(reason is not None, expected == 'cpu' and requested != 'cpu')
+
+    def test_cuda_synchronization(self):
+        detector = object.__new__(SmokeDetector)
+        detector.device = 'cuda:0'
+        detector.torch = Mock()
+        detector.synchronize()
+        detector.torch.cuda.synchronize.assert_called_once_with('cuda:0')
+        detector.torch.mps.synchronize.assert_not_called()
+
+    def test_accelerator_runtime_failure_retries_on_cpu(self):
+        for device in ('mps', 'cuda:0'):
+            with self.subTest(device=device):
+                self.check_cpu_retry(device)
+
+    def check_cpu_retry(self, device):
         detector = object.__new__(SmokeDetector)
         detector.lock = threading.Lock()
-        detector.device = 'mps'
+        detector.device = device
         detector.settings = DetectionSettings()
         detector.synchronize = Mock()
         detector._load_model = Mock(return_value='cpu-model')
@@ -162,8 +197,9 @@ class RealModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.detector.detect(b'not an image')
 
-    def test_unavailable_mps_runs_real_cpu_inference(self):
-        with patch.object(self.detector.torch.backends.mps, 'is_available', return_value=False):
+    def test_unavailable_accelerators_run_real_cpu_inference(self):
+        with patch.object(self.detector.torch.cuda, 'is_available', return_value=False), patch.object(
+                self.detector.torch.backends, 'mps', SimpleNamespace(is_available=lambda: False), create=True):
             detector = SmokeDetector(DetectionSettings(save_annotations=False))
         response = detector.detect(PNG)
         self.assertEqual(response['device'], 'cpu')
@@ -172,11 +208,20 @@ class RealModelTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js unavailable')
     def test_node_client_against_real_model(self):
+        self.check_node_client(self.detector)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js unavailable')
+    def test_node_client_against_cpu_model(self):
+        detector = SmokeDetector(replace(self.detector.settings, device='cpu'))
+        self.check_node_client(detector)
+
+    # Asl client ikkala qurilmada ham bir xil TCP shartnomasini saqlashi kerak.
+    def check_node_client(self, detector):
         positive = ROOT / 'samples/smoke.jpg'
         negative = ROOT / 'samples/101.jpg'
         if not positive.exists() or not negative.exists():
             self.skipTest('Local integration images unavailable')
-        server = SmokeServer(('127.0.0.1', 0), detector=self.detector)
+        server = SmokeServer(('127.0.0.1', 0), detector=detector)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:

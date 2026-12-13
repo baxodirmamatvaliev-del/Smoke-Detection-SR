@@ -42,8 +42,8 @@ class DetectionSettings:
         for value in (self.confidence, self.iou):
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value < 1:
                 raise ValueError('Confidence and IoU must be finite numbers between 0 and 1')
-        if self.device not in ('auto', 'mps', 'cpu'):
-            raise ValueError('device must be auto, mps or cpu')
+        if self.device not in ('auto', 'cuda', 'mps', 'cpu'):
+            raise ValueError('device must be auto, cuda, mps or cpu')
         if type(self.save_annotations) is not bool:
             raise ValueError('save_annotations must be boolean')
         annotation_path = (ROOT / self.annotation_directory).resolve()
@@ -74,13 +74,24 @@ class SmokeDetector:
         import torch
         from ultralytics import YOLO
         self.cv2, self.np, self.torch, self.yolo = cv2, np, torch, YOLO
-        self.device = 'mps' if settings.device != 'cpu' and torch.backends.mps.is_available() else 'cpu'
-        self.fallback_reason = None
-        if settings.device != 'cpu' and self.device == 'cpu':
-            self.fallback_reason = 'MPS unavailable'
-            logging.warning('MPS unavailable; using CPU')
+        self.device, self.fallback_reason = self._select_device()
+        if self.fallback_reason:
+            logging.warning('%s; using CPU', self.fallback_reason)
         self.model = self._load_model()
         self.lock = threading.Lock()
+
+    # CUDA ustuvor, keyin Apple MPS; mos tezlatkich bo'lmasa CPU ishlatiladi.
+    def _select_device(self):
+        requested = self.settings.device
+        if requested == 'cpu':
+            return 'cpu', None
+        if requested in ('auto', 'cuda') and self.torch.cuda.is_available():
+            return 'cuda:0', None
+        mps = getattr(self.torch.backends, 'mps', None)
+        if requested in ('auto', 'mps') and mps is not None and mps.is_available():
+            return 'mps', None
+        reason = 'No CUDA or MPS available' if requested == 'auto' else f'{requested.upper()} unavailable'
+        return 'cpu', reason
 
     def _verify_checkpoint(self):
         # Bir xil best.pt nomli versiyalar o'z yo'li va xeshi bilan tekshiriladi.
@@ -102,7 +113,9 @@ class SmokeDetector:
         return model
 
     def synchronize(self):
-        if self.device == 'mps':
+        if self.device.startswith('cuda'):
+            self.torch.cuda.synchronize(self.device)
+        elif self.device == 'mps':
             self.torch.mps.synchronize()
 
     def _predict(self, image):
@@ -113,7 +126,7 @@ class SmokeDetector:
             save=False, save_txt=False, save_crop=False, verbose=False,
         )[0]
 
-    # Bir model bir vaqtning o'zida bitta so'rovni ishlaydi; MPS xatosida haqiqiy CPU inference qayta bajariladi.
+    # Model so'rovlari ketma-ket ishlaydi; CUDA/MPS xatosida haqiqiy CPU inference qayta bajariladi.
     def predict(self, image):
         with self.lock:
             started = time.perf_counter()
@@ -122,9 +135,9 @@ class SmokeDetector:
                 result = self._predict(image)
                 self.synchronize()
             except RuntimeError as error:
-                if self.device != 'mps':
+                if self.device == 'cpu':
                     raise
-                self.fallback_reason = f'MPS inference failed: {type(error).__name__}'
+                self.fallback_reason = f'{self.device.upper()} inference failed: {type(error).__name__}'
                 logging.warning('%s; retrying on CPU', self.fallback_reason)
                 self.device = 'cpu'
                 self.model = self._load_model()

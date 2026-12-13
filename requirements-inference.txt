@@ -1,5 +1,6 @@
-# Model C inference uchun tekshirilgan muhit versiyalari; avtomatik o'rnatilmaydi.
+# V3 inference versiyalari; torch/torchvision qurilma uchun mos wheel bilan o'rnatiladi.
 torch==2.15.0
+torchvision==0.29.2
 ultralytics==8.4.228
 numpy==2.5.4
 opencv-python==5.0.0.93
