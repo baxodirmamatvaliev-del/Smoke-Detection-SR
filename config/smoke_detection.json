@@ -1,5 +1,5 @@
 {
-  "weights": "models/v1/best.pt",
+  "weights": "models/v3/best.pt",
   "imgsz": 960,
   "confidence": 0.15,
   "iou": 0.45,

@@ -1,6 +1,6 @@
 # Smoke Detection Server
 
-TCP smoke detection with trusted local checkpoints. The active model is V1; V2 and V3 are preserved without integrating V3.
+TCP smoke detection with trusted local checkpoints. The default model is experimental V3; V1/V2 checkpoints remain available for rollback.
 
 ```text
 client/       Original company clients
@@ -21,7 +21,7 @@ output/      Generated annotations and runtime cache only
 ./run_smoke_server.sh --mock
 ```
 
-The server listens on `127.0.0.1:51002`. Settings in `config/smoke_detection.json` retain V1, confidence `0.15`, image size `960`, IoU `0.45`, and saved smoke annotations. Checkpoint hashes are checked before loading. TCP framing and company clients are unchanged. See [server details](docs/SMOKE_SERVER.md).
+The server listens on `127.0.0.1:51002`. Settings in `config/smoke_detection.json` select experimental V3, confidence `0.15`, image size `960`, IoU `0.45`, and saved smoke annotations. Checkpoint hashes are checked before loading. TCP framing and company clients are unchanged. See [server details](docs/SMOKE_SERVER.md).
 
 The launcher reuses `/usr/local/bin/python3`, `/private/tmp/smoke-comparison-runtime`, Python 3.14 site-packages, and `../Smoke/.venv/lib/python3.14/site-packages`. These existing external dependencies must remain available. The four direct inference dependencies in `requirements-inference.txt` are all used. Nothing installs or downloads automatically.
 
@@ -45,4 +45,4 @@ Training, datasets, manual annotations, review/comparison tools, historical outp
 
 The sibling backup includes the original source layout, uncommitted work, checkpoint copies and a verified file manifest. Its README describes restoration. Use that backup when resuming offline workflows; do not recreate their folders here. V1/V2/V3 `best.pt` and `last.pt` remain under `models/`. Original client and sample files are unchanged.
 
-No training, V3 integration, TCP changes, automatic commits or pushes are part of this cleanup.
+V3 remains experimental; regression checks do not establish detection accuracy. No retraining, TCP changes, external deployment, automatic commits or pushes are performed.

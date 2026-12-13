@@ -6,15 +6,15 @@ Start from the project root with `./run_smoke_server.sh`. The launcher reuses th
 
 | Path | Purpose |
 |---|---|
-| `models/v1/best.pt` | Active trusted V1 checkpoint |
+| `models/v1/best.pt` | Trusted V1 rollback checkpoint |
 | `models/v1/last.pt` | V1 rollback/reproduction |
-| `models/v2/best.pt`, `last.pt` | Preserved V2 rollback checkpoints |
-| `models/v3/best.pt`, `last.pt` | Preserved V3 checkpoints; not integrated |
+| `models/v2/best.pt`, `last.pt` | V2 rollback checkpoints; best is trusted |
+| `models/v3/best.pt`, `last.pt` | Experimental V3 default (best); last preserved |
 | `models/original/industrial_fire_smoke.pt` | Original trusted baseline |
 
-The configuration retains image size 960, confidence 0.15 and IoU 0.45. Supported sizes are 640, 960 and 1280; device is `auto`, `mps` or `cpu`. Paths resolve from the project root. Only original-baseline and V1 hashes are trusted by the detector. V2/V3 preservation does not authorize loading them.
+The configuration retains image size 960, confidence 0.15 and IoU 0.45. Supported sizes are 640, 960 and 1280; device is `auto`, `mps` or `cpu`. Paths resolve from the project root. Each original/V1/V2/V3 best checkpoint path is bound to its expected SHA-256 and class mapping before deserialization. The default is experimental `models/v3/best.pt`; V3 has only class 0 (`smoke`).
 
-To use the original baseline, set `weights` to `models/original/industrial_fire_smoke.pt`. Keep rollback checkpoints unchanged. Thresholds and accuracy remain provisional pending independent evaluation.
+To roll back, set `weights` to `models/v1/best.pt` or `models/v2/best.pt` and restart the local server. To use the original baseline, set `weights` to `models/original/industrial_fire_smoke.pt`. Keep rollback checkpoints unchanged. Thresholds and accuracy remain provisional pending independent evaluation.
 
 The server prefers MPS and falls back to CPU when unavailable. An MPS runtime failure reloads the same trusted model on CPU and retries. A lock serializes model prediction. Real inference failures return `ok:false`.
 
@@ -26,7 +26,7 @@ UTF-8 JSON framing is `#####` + JSON + `$$$$$`. Requests contain a byte-array JP
 node client/odette_fire_server.js 51002 127.0.0.1 samples/101.jpg
 ```
 
-Responses retain `ok`, request identifiers, `result`, `fire`, `smoke`, `width`, `height`, `model` and `detections`. `model` remains the checkpoint basename (`best.pt` for active V1). Real detection results are `smoke_detected` or `no_smoke_detected`; `fire` remains false. Detections contain class 0, `class_name:smoke`, confidence and original-pixel `xyxy` coordinates. No proposal is not proof of smoke absence.
+Responses retain `ok`, request identifiers, `result`, `fire`, `smoke`, `width`, `height`, `model` and `detections`. `model` remains the checkpoint basename (`best.pt` for V3, V1 and V2). Real detection results are `smoke_detected` or `no_smoke_detected`; `fire` remains false. Detections contain class 0, `class_name:smoke`, confidence and original-pixel `xyxy` coordinates. No proposal is not proof of smoke absence.
 
 Additional response fields identify device, CPU fallback, inference latency and saved annotation. `--mock` returns explicit mock results without performing inference.
 
@@ -38,6 +38,6 @@ Library settings and caches stay in `output/inference_runtime/`. Tests create te
 
 ## Verification
 
-Use the regression command in README.md. It covers framing, malformed requests, keep-alive, the original Node client, model trust, CPU fallback, annotation rendering, and the active V1 configuration. Real-inference tests explicitly skip unless `RUN_MODEL_TESTS=1`.
+Use the regression command in README.md. It covers framing, malformed requests, keep-alive, the original Node client, model trust, CPU fallback, annotation rendering, and the active V3 configuration and V1/V2 rollback loading. Real-inference tests explicitly skip unless `RUN_MODEL_TESTS=1`.
 
-The project depends on the existing local runtime paths listed in README.md. The temporary inference runtime must survive local maintenance. Training/evaluation is outside this runtime project; no precision/recall or V3 integration claim follows from regression success.
+The project depends on the existing local runtime paths listed in README.md. The temporary inference runtime must survive local maintenance. Training/evaluation is outside this runtime project; V3 remains experimental, and no precision/recall or accuracy claim follows from regression success.

@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from servers.smoke_detector import DetectionSettings, ROOT, SMOKE_BLUE_BGR, LABEL_MARGIN, SmokeDetector
+from servers.smoke_detector import DetectionSettings, ROOT, SMOKE_BLUE_BGR, LABEL_MARGIN, SmokeDetector, TRUSTED_MODELS
 from servers.smoke_server import SmokeServer, process_request
 from tests.test_smoke_server import PNG, request
 
@@ -49,6 +49,36 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'trusted Model C'):
             detector._verify_checkpoint()
 
+    # V1 xeshi V3 yo'lida qabul qilinmaydi; model yuklagichi chaqirilmasligi kerak.
+    def test_hash_must_match_selected_version_before_loading(self):
+        detector = object.__new__(SmokeDetector)
+        detector.weights = ROOT / 'models/v3/best.pt'
+        detector.yolo = Mock()
+        for sha in ('0' * 64, TRUSTED_MODELS['models/v1/best.pt'][0]):
+            with self.subTest(sha=sha), patch.object(Path, 'open'), patch(
+                    'servers.smoke_detector.hashlib.file_digest', return_value=Mock(hexdigest=lambda: sha)):
+                with self.assertRaisesRegex(ValueError, 'trusted Model C'):
+                    detector._load_model()
+        detector.yolo.assert_not_called()
+
+    def test_boxes_are_finite_clamped_and_smoke_only(self):
+        detector = object.__new__(SmokeDetector)
+        detector.lock = threading.Lock()
+        detector.settings = DetectionSettings()
+        detector.device = 'cpu'
+        detector.fallback_reason = None
+        detector.synchronize = Mock()
+        result = Mock()
+        result.boxes.data.detach.return_value.cpu.return_value.tolist.return_value = [
+            [-5, -3, 200, 120, .7, 0], [10, 10, 30, 30, .9, 1],
+            [10, 10, 30, 30, .14, 0], [30, 10, 10, 30, .8, 0],
+            [float('nan'), 10, 30, 30, .8, 0],
+        ]
+        detector._predict = Mock(return_value=result)
+        response = detector.predict(Mock(shape=(100, 150, 3)))
+        self.assertEqual(response['detections'], [dict(
+            class_id=0, class_name='smoke', confidence=.7, xyxy=[0., 0., 150., 100.])])
+
     def test_mps_runtime_failure_retries_on_cpu(self):
         detector = object.__new__(SmokeDetector)
         detector.lock = threading.Lock()
@@ -77,15 +107,24 @@ class RealModelTests(unittest.TestCase):
         cls.detector = SmokeDetector(DetectionSettings(
             annotation_directory=str(Path(directory.name).relative_to(ROOT))))
 
-    # Faol sozlama V1 vaznini saqlaydi; V3 integratsiyasi bajarilmaydi.
-    def test_active_configuration_loads_trusted_v1(self):
+    # Faol sozlama eksperimental V3 vaznini smoke sinfi bilan yuklaydi.
+    def test_active_configuration_loads_trusted_v3(self):
         settings = DetectionSettings.from_file(ROOT / 'config/smoke_detection.json')
-        self.assertEqual(settings.weights, 'models/v1/best.pt')
+        self.assertEqual(settings.weights, 'models/v3/best.pt')
         self.assertEqual((settings.imgsz, settings.confidence, settings.iou), (960, .15, .45))
         detector = SmokeDetector(replace(settings, save_annotations=False))
         result = detector.detect(PNG)
         self.assertEqual((result['width'], result['height']), (1, 1))
         self.assertEqual(detector.model_name, 'best.pt')
+        self.assertEqual(detector.model.names, {0: 'smoke'})
+
+    def test_v1_v2_rollback_checkpoints_load(self):
+        for version in ('v1', 'v2'):
+            with self.subTest(version=version):
+                detector = SmokeDetector(DetectionSettings(
+                    weights=f'models/{version}/best.pt', save_annotations=False))
+                self.assertEqual(detector.model.names, {0: 'smoke'})
+                self.assertEqual(detector.detect(PNG)['detections'], [])
 
     def test_annotations_use_blue_and_preserve_pixels_without_detections(self):
         detector = self.detector
@@ -104,7 +143,7 @@ class RealModelTests(unittest.TestCase):
     def test_subthreshold_boxes_are_not_drawn(self):
         detector = self.detector
         image = detector.np.zeros((100, 150, 3), dtype=detector.np.uint8)
-        path, padding = detector.save_annotation(image, [dict(class_name='smoke', confidence=.19, xyxy=[20, 40, 100, 80])])
+        path, padding = detector.save_annotation(image, [dict(class_name='smoke', confidence=.14, xyxy=[20, 40, 100, 80])])
         self.assertEqual(padding, 0)
         self.assertTrue(detector.np.array_equal(detector.cv2.imread(str(ROOT / path)), image))
 
@@ -154,11 +193,20 @@ class RealModelTests(unittest.TestCase):
                 output = output[end:].lstrip()
             self.assertEqual(len(responses), 2)
             self.assertNotEqual(responses[0]['uid'], responses[1]['uid'])
+            self.assertTrue(responses[0]['smoke'], 'V3 should detect smoke in the regression sample')
             for response in responses:
                 self.assertTrue(response['ok'])
                 self.assertFalse(response['fire'])
-                self.assertEqual(response['model'], 'industrial_fire_smoke.pt')
+                self.assertEqual(response['model'], 'best.pt')
                 self.assertTrue(all(box['class_name'] == 'smoke' for box in response['detections']))
+                self.assertEqual(response['smoke'], bool(response['detections']))
+                self.assertEqual(response['result'], 'smoke_detected' if response['smoke'] else 'no_smoke_detected')
+                for box in response['detections']:
+                    self.assertEqual(box['class_id'], 0)
+                    self.assertGreaterEqual(box['confidence'], .15)
+                    x1, y1, x2, y2 = box['xyxy']
+                    self.assertTrue(0 <= x1 < x2 <= response['width'])
+                    self.assertTrue(0 <= y1 < y2 <= response['height'])
                 self.assertTrue((ROOT / response['annotated_image']).exists())
         finally:
             server.shutdown()

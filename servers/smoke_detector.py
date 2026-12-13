@@ -1,4 +1,4 @@
-# Ishonchli Model C bilan faqat tutunni aniqlaydi va alohida ko'k annotatsiya saqlaydi.
+# Ishonchli lokal model bilan faqat tutunni aniqlaydi va ko'k annotatsiya saqlaydi.
 from dataclasses import dataclass
 import hashlib
 import json
@@ -12,8 +12,10 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 TRUSTED_MODELS = {
-    'industrial_fire_smoke.pt': ('e9bbc813759db4f55543aa218c4b4e1dfd12ca64aaf2b7818802ad5e279eab05', {0: 'smoke', 1: 'fire'}),
-    'best.pt': ('53c3b96cb08f6bedd097c0ac7536cbf9cf0b42571e60a6e1d9ae126cf7a0995c', {0: 'smoke'}),
+    'models/original/industrial_fire_smoke.pt': ('e9bbc813759db4f55543aa218c4b4e1dfd12ca64aaf2b7818802ad5e279eab05', {0: 'smoke', 1: 'fire'}),
+    'models/v1/best.pt': ('53c3b96cb08f6bedd097c0ac7536cbf9cf0b42571e60a6e1d9ae126cf7a0995c', {0: 'smoke'}),
+    'models/v2/best.pt': ('2907d9a80e9d16b9b557eb1737a54a42cced0c2e0c88178da8fec1ca9e109bcb', {0: 'smoke'}),
+    'models/v3/best.pt': ('5d34c61050a8fb835da9ffa4d62f1a6dc948e7da16bf9faa4a34869032fc487b', {0: 'smoke'}),
 }
 SMOKE_BLUE_BGR = (255, 191, 0)  # OpenCV BGR tartibida #00BFFF.
 LABEL_MARGIN = 48
@@ -26,9 +28,9 @@ def select_smoke_detections(detections, confidence):
 
 @dataclass(frozen=True)
 class DetectionSettings:
-    weights: str = 'models/original/industrial_fire_smoke.pt'
-    imgsz: int = 640
-    confidence: float = 0.20
+    weights: str = 'models/v3/best.pt'
+    imgsz: int = 960
+    confidence: float = 0.15
     iou: float = 0.45
     device: str = 'auto'
     save_annotations: bool = True
@@ -81,15 +83,21 @@ class SmokeDetector:
         self.lock = threading.Lock()
 
     def _verify_checkpoint(self):
+        # Bir xil best.pt nomli versiyalar o'z yo'li va xeshi bilan tekshiriladi.
+        relative = self.weights.relative_to(ROOT).as_posix() if self.weights.is_relative_to(ROOT) else None
+        expected = TRUSTED_MODELS.get(relative)
+        if expected is None:
+            raise ValueError('Checkpoint does not match trusted Model C SHA-256')
         with self.weights.open('rb') as stream:
-            if self.weights.name not in TRUSTED_MODELS or hashlib.file_digest(stream, 'sha256').hexdigest() != TRUSTED_MODELS[self.weights.name][0]:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != expected[0]:
                 raise ValueError('Checkpoint does not match trusted Model C SHA-256')
+        return expected[1]
 
     # SHA-256 tekshiruvi deserializatsiyadan oldin bajarilishi shart.
     def _load_model(self):
-        self._verify_checkpoint()
+        expected_names = self._verify_checkpoint()
         model = self.yolo(str(self.weights), task='detect')
-        if model.names != TRUSTED_MODELS[self.weights.name][1]:
+        if model.names != expected_names:
             raise ValueError('Unexpected Model C class mapping')
         return model
 
