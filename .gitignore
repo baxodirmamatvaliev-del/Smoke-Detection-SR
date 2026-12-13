@@ -1,24 +1,19 @@
-# Maxfiy client kodi, ma'lumotlar va yaratilgan natijalar Gitga kiritilmaydi.
+# Maxfiy client fayllari, namunalar va model vaznlari Gitga kiritilmaydi.
 /client/
-/dataset/
 /models/
-/output/
 /samples/
-# Kompaniya rasmlari uchun berilgan mahalliy batch skripti ham maxfiy saqlanadi.
-/tests/run_company_batch.py
-
-# Arxivlar va model vaznlari.
-*.zip
+/output/
 *.pt
+*.zip
 
-# Mahalliy muhit va bog'liqliklar.
+# Mahalliy muhit, sirlar va yaratilgan keshlar saqlanmaydi.
 .venv/
-__pycache__/
 node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
 .env
-
-# macOS xizmat fayllari.
+.env.*
+!.env.example
 .DS_Store
-
-# Lokal brauzer tekshiruvi artefaktlari.
-/.playwright-cli/

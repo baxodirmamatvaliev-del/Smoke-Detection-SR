@@ -1,10 +1,12 @@
 # Model C ulanishi, chizish qoidalari va CPU fallbackni tekshiradi; sun'iy testlar ground truth emas.
 import json
 import os
+from dataclasses import replace
+from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -69,7 +71,21 @@ class SettingsTests(unittest.TestCase):
 class RealModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.detector = SmokeDetector(DetectionSettings(annotation_directory='output/integration_test_annotations'))
+        (ROOT / 'output').mkdir(exist_ok=True)
+        directory = tempfile.TemporaryDirectory(dir=ROOT / 'output', prefix='test-')
+        cls.addClassCleanup(directory.cleanup)
+        cls.detector = SmokeDetector(DetectionSettings(
+            annotation_directory=str(Path(directory.name).relative_to(ROOT))))
+
+    # Faol sozlama V1 vaznini saqlaydi; V3 integratsiyasi bajarilmaydi.
+    def test_active_configuration_loads_trusted_v1(self):
+        settings = DetectionSettings.from_file(ROOT / 'config/smoke_detection.json')
+        self.assertEqual(settings.weights, 'models/v1/best.pt')
+        self.assertEqual((settings.imgsz, settings.confidence, settings.iou), (960, .15, .45))
+        detector = SmokeDetector(replace(settings, save_annotations=False))
+        result = detector.detect(PNG)
+        self.assertEqual((result['width'], result['height']), (1, 1))
+        self.assertEqual(detector.model_name, 'best.pt')
 
     def test_annotations_use_blue_and_preserve_pixels_without_detections(self):
         detector = self.detector
@@ -117,17 +133,16 @@ class RealModelTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js unavailable')
     def test_node_client_against_real_model(self):
-        candidates = sorted((ROOT / 'output/model_comparison/images').glob('013_*.jpg'))
+        positive = ROOT / 'samples/smoke.jpg'
         negative = ROOT / 'samples/101.jpg'
-        if not candidates or not negative.exists():
+        if not positive.exists() or not negative.exists():
             self.skipTest('Local integration images unavailable')
         server = SmokeServer(('127.0.0.1', 0), detector=self.detector)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            started = time.perf_counter()
             result = subprocess.run(['node', str(ROOT / 'client/odette_fire_server.js'),
-                                     str(server.server_address[1]), '127.0.0.1', str(candidates[0]), str(negative)],
+                                     str(server.server_address[1]), '127.0.0.1', str(positive), str(negative)],
                                     capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stderr)
             decoder = json.JSONDecoder()
@@ -145,10 +160,6 @@ class RealModelTests(unittest.TestCase):
                 self.assertEqual(response['model'], 'industrial_fire_smoke.pt')
                 self.assertTrue(all(box['class_name'] == 'smoke' for box in response['detections']))
                 self.assertTrue((ROOT / response['annotated_image']).exists())
-            (ROOT / 'output/tcp_model_c_validation.json').write_text(json.dumps(
-                dict(client_exit_code=result.returncode, local_only=True,
-                     two_request_wall_ms=(time.perf_counter() - started) * 1000,
-                     responses=responses), indent=2) + '\n', encoding='utf-8')
         finally:
             server.shutdown()
             server.server_close()

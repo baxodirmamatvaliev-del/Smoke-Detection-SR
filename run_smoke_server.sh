@@ -4,7 +4,7 @@ set -euo pipefail
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python_bin="/usr/local/bin/python3"
 runtime="/private/tmp/smoke-comparison-runtime"
-support="$project_dir/output/model_c_finetune/runtime-support"
+support="$project_dir/../Smoke/.venv/lib/python3.14/site-packages"
 pillow="/Library/Frameworks/Python.framework/Versions/3.14/lib/python3.14/site-packages"
 
 if [[ ! -d "$runtime/torch" || ! -d "$runtime/cv2" || ! -d "$runtime/ultralytics" || ! -d "$support" ]]; then
@@ -12,7 +12,6 @@ if [[ ! -d "$runtime/torch" || ! -d "$runtime/cv2" || ! -d "$runtime/ultralytics
   exit 1
 fi
 
-export PYTHONPYCACHEPREFIX="$project_dir/output/model_c_finetune/pycache"
 export PYTHONPATH="$runtime:$pillow:$support:$project_dir"
 export PYTHONDONTWRITEBYTECODE=1
 export YOLO_OFFLINE=true

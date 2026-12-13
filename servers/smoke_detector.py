@@ -15,19 +15,18 @@ TRUSTED_MODELS = {
     'industrial_fire_smoke.pt': ('e9bbc813759db4f55543aa218c4b4e1dfd12ca64aaf2b7818802ad5e279eab05', {0: 'smoke', 1: 'fire'}),
     'best.pt': ('53c3b96cb08f6bedd097c0ac7536cbf9cf0b42571e60a6e1d9ae126cf7a0995c', {0: 'smoke'}),
 }
-MODEL_SHA256 = TRUSTED_MODELS['industrial_fire_smoke.pt'][0]
 SMOKE_BLUE_BGR = (255, 191, 0)  # OpenCV BGR tartibida #00BFFF.
 LABEL_MARGIN = 48
 
 
-# Bir xil confidence qoidasi TCP natijasi, annotatsiya va offline solishtirishda ishlatiladi.
+# TCP natijasi va annotatsiya bir xil confidence qoidasidan foydalanadi.
 def select_smoke_detections(detections, confidence):
     return [box for box in detections if box['class_name'] == 'smoke' and box['confidence'] >= confidence]
 
 
 @dataclass(frozen=True)
 class DetectionSettings:
-    weights: str = '../Smoke/industrial_fire_smoke.pt'
+    weights: str = 'models/original/industrial_fire_smoke.pt'
     imgsz: int = 640
     confidence: float = 0.20
     iou: float = 0.45

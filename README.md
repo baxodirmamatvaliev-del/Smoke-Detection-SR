@@ -1,52 +1,48 @@
 # Smoke Detection Server
 
-A local TCP smoke server and company-dataset annotation workflow. Model C is loaded only after its trusted SHA-256 is checked. Inference and dataset preparation do not start training.
+TCP smoke detection with trusted local checkpoints. The active model is V1; V2 and V3 are preserved without integrating V3.
 
-## Working entry points
+```text
+client/       Original company clients
+config/       Active detection settings
+models/       original/, v1/, v2/, v3/ checkpoints
+samples/      Original client sample and smoke regression image
+servers/      TCP server and detector
+tests/       Protocol and real-inference regression tests
+docs/        Server operation and protocol
+output/      Generated annotations and runtime cache only
+```
 
-Run commands from this project root in the existing environment matching `requirements-inference.txt`:
+## Run
 
 ```bash
 ./run_smoke_server.sh
-python3 -m tools.company_annotations
+# Protocol-only mode:
+./run_smoke_server.sh --mock
 ```
 
-The TCP server defaults to `127.0.0.1:51002`; the local annotation interface defaults to `http://127.0.0.1:51410`. `--mock` runs protocol-only server checks without inference dependencies. Annotation, recovery and export tools use Python standard libraries; preparing images and running Model C require the inference environment.
+The server listens on `127.0.0.1:51002`. Settings in `config/smoke_detection.json` retain V1, confidence `0.15`, image size `960`, IoU `0.45`, and saved smoke annotations. Checkpoint hashes are checked before loading. TCP framing and company clients are unchanged. See [server details](docs/SMOKE_SERVER.md).
 
-See [server configuration](docs/SMOKE_SERVER.md), [dataset workflow](docs/COMPANY_DATASET.md), and [annotation recovery/export](docs/ANNOTATION_RECOVERY.md). The independent test set remains empty until verified test data exists.
+The launcher reuses `/usr/local/bin/python3`, `/private/tmp/smoke-comparison-runtime`, Python 3.14 site-packages, and `../Smoke/.venv/lib/python3.14/site-packages`. These existing external dependencies must remain available. The four direct inference dependencies in `requirements-inference.txt` are all used. Nothing installs or downloads automatically.
 
-## Project map
+## Tests
 
-```text
-servers/                   TCP framing and trusted Model C inference
-config/                    Detection settings
-client/                    Confidential company clients; ignored by Git
-models/                    Local checkpoint files; ignored by Git
-samples/                   Original local samples; ignored by Git
-dataset/                   Original archives, selected images, manual records,
-                           final export snapshots and recovery backups; ignored
-output/                    Benchmark metadata, active review fixtures and diagnostics;
-                           ignored by Git
-tools/                     Preparation, local annotation, audit/export, cleanup,
-                           and historical comparison/review commands
-tests/                     Protocol, inference, annotation, export and recovery checks
-docs/                      Operating instructions and workflow references
-```
-
-The demo configuration selects the fine-tuned Model C checkpoint at `output/model_c_finetune/full/weights/best.pt` with confidence 0.15, image size 960 and IoU 0.45. The original `../Smoke/industrial_fire_smoke.pt` remains a rollback option. This threshold is provisional until independent testing. No packages or checkpoints are installed, downloaded or removed automatically.
-
-## Regression checks
-
-With the existing inference environment and trusted local checkpoint:
+Run with the launcher's existing runtime and local loopback access:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 RUN_MODEL_TESTS=1 python3 -m unittest discover -s tests -v
+PYTHONDONTWRITEBYTECODE=1 \
+PYTHONPATH="/private/tmp/smoke-comparison-runtime:/Library/Frameworks/Python.framework/Versions/3.14/lib/python3.14/site-packages:$PWD/../Smoke/.venv/lib/python3.14/site-packages:$PWD" \
+RUN_MODEL_TESTS=1 /usr/local/bin/python3 -S -m unittest discover -s tests -v
 ```
 
-Without `RUN_MODEL_TESTS=1`, real-inference tests explicitly skip. Local tests may bind loopback ports. Confidential client scripts are preserved and are not test-discovery targets.
+Real-model checks require local checkpoints, samples and Node.js. They explicitly skip without `RUN_MODEL_TESTS=1`. Test annotations use temporary directories and are removed automatically.
 
-## Cleanup and recovery
+## Offline backup
 
-[Cleanup notes](docs/PROJECT_CLEANUP.md) explain preserved assets and recovery. Obsolete raster previews and the superseded export are archived in a hash-verified recovery backup; current review fixtures and raw benchmark results remain available. Historical analysis tools are retained because current tools/tests still import them.
+Training, datasets, manual annotations, review/comparison tools, historical outputs and their tests/docs are outside this project:
 
-Datasets, checkpoints, annotations, outputs, caches and company client code stay excluded from Git. Commits and pushes remain manual.
+`/Users/user/Desktop/Smoke-Detection-Server-backup-20261213/project/`
+
+The sibling backup includes the original source layout, uncommitted work, checkpoint copies and a verified file manifest. Its README describes restoration. Use that backup when resuming offline workflows; do not recreate their folders here. V1/V2/V3 `best.pt` and `last.pt` remain under `models/`. Original client and sample files are unchanged.
+
+No training, V3 integration, TCP changes, automatic commits or pushes are part of this cleanup.
